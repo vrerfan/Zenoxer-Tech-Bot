@@ -15,7 +15,6 @@ CLOUDFLARE_ACCOUNT_ID = os.environ["CLOUDFLARE_ACCOUNT_ID"]
 CLOUDFLARE_API_TOKEN = os.environ["CLOUDFLARE_API_TOKEN"]
 
 CHANNEL = "@Zenoxer_yt"
-
 GROQ_MODEL = "openai/gpt-oss-120b"
 IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
@@ -45,33 +44,70 @@ def load_history():
     return []
 
 
-def groq_request(messages, temperature=0.6, max_tokens=1800):
-    response = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json"
-        },
-        json={
-            "model": GROQ_MODEL,
-            "messages": messages,
-            "temperature": temperature,
-            "max_completion_tokens": max_tokens
-        },
-        timeout=120
+def groq_request(messages, temperature=0.6, max_tokens=3000):
+    token_limits = [
+        max_tokens,
+        max(4000, max_tokens * 2),
+        max(6000, max_tokens * 3)
+    ]
+
+    last_error = None
+
+    for attempt, token_limit in enumerate(token_limits, start=1):
+        print(
+            f"Groq request attempt {attempt}/{len(token_limits)} "
+            f"with {token_limit} tokens..."
+        )
+
+        response = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {GROQ_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "model": GROQ_MODEL,
+                "messages": messages,
+                "temperature": temperature,
+                "max_completion_tokens": token_limit,
+                "reasoning_effort": "low",
+                "include_reasoning": False
+            },
+            timeout=180
+        )
+
+        if not response.ok:
+            print("GROQ ERROR:", response.status_code, response.text)
+            response.raise_for_status()
+
+        result = response.json()
+        choices = result.get("choices", [])
+
+        if not choices:
+            last_error = "Groq returned no choices."
+            print(last_error)
+            continue
+
+        choice = choices[0]
+        message = choice.get("message", {})
+        content = message.get("content")
+        finish_reason = choice.get("finish_reason")
+
+        if content and content.strip():
+            print("Groq generated a valid response.")
+            return content.strip()
+
+        last_error = (
+            f"Empty content. finish_reason={finish_reason}, "
+            f"usage={result.get('usage')}"
+        )
+
+        print("GROQ EMPTY RESPONSE:", last_error)
+
+    raise RuntimeError(
+        "Groq returned an empty response after retries. "
+        + str(last_error)
     )
-
-    if not response.ok:
-        print("GROQ ERROR:", response.status_code, response.text)
-        response.raise_for_status()
-
-    result = response.json()
-    content = result["choices"][0]["message"]["content"]
-
-    if not content or not content.strip():
-        raise RuntimeError("Groq returned an empty response.")
-
-    return content.strip()
 
 
 def clean_text(text):
@@ -106,9 +142,6 @@ def extract_prompt(post):
 
     before = post[:match.start()].strip()
     after = post[match.end():].strip()
-
-    parts = [part for part in [before, after] if part]
-    cleaned_post = "\n\n".join(parts)
 
     if before:
         cleaned_post = before + "\n\n" + COPY_MARKER
@@ -184,7 +217,6 @@ def validate_post(post, copy_prompt, category):
     if copy_prompt and len(copy_prompt) > 450:
         raise ValueError("The prompt is too long for the caption.")
 
-    # Check that numbered instructions are complete.
     numbered_steps = re.findall(
         r"(?m)^\s*([1-9])(?:\ufe0f?\u20e3|[.)])",
         post
@@ -198,12 +230,9 @@ def validate_post(post, copy_prompt, category):
                 "The tutorial contains only one numbered step."
             )
 
-        expected = list(range(1, len(numbers) + 1))
-
-        if numbers != expected:
+        if numbers != list(range(1, len(numbers) + 1)):
             raise ValueError("Tutorial numbering is incomplete.")
 
-    # Check the final sentence, excluding hashtags and channel handle.
     body = re.sub(
         r"(?<!\w)#[\w\u0600-\u06FF]+",
         "",
@@ -254,7 +283,7 @@ def build_generation_prompt(category, history):
 - آموزش باید از ابتدا تا انتها کامل باشد.
 - هیچ جمله‌ای نباید نیمه‌کاره بماند.
 - اگر آموزش مرحله‌ای است، تمام مراحل ضروری را بنویس.
-- هرگز فهرست را با یک مرحله شروع نکن و نیمه‌کاره رها نکن.
+- فهرست را نیمه‌کاره رها نکن.
 - مراحل آموزشی باید شماره‌گذاری منظم داشته باشند.
 - مراحل باید واقعاً قابل اجرا و مرتبط با موضوع باشند.
 - اطلاعات فنی، آمار، قابلیت‌ها و مسیر تنظیمات را جعل نکن.
@@ -292,47 +321,37 @@ def repair_post(post, category, reason):
 موضوع:
 {category}
 
-ایراد تشخیص داده‌شده:
+ایراد:
 {reason}
 
 متن فعلی:
 {post}
 
 وظیفه:
-- کل پست را از ابتدا تا انتها بازنویسی کن.
+- کل پست را بازنویسی کن.
 - جمله‌های ناقص را کامل کن.
-- اگر آموزش مرحله‌ای است، تمام مراحل لازم را بنویس.
-- اگر مرحله‌ای شروع شده، آن را کامل کن.
+- تمام مراحل ضروری آموزش را بنویس.
 - اطلاعات جدید و تأییدنشده اختراع نکن.
-- اگر پرامپت وجود دارد، نشانگرهای زیر را دقیقاً حفظ کن:
+- اگر پرامپت وجود دارد، نشانگرهای آن را حفظ کن:
 [[PROMPT_START]]
 متن کامل پرامپت
 [[PROMPT_END]]
 - دقیقاً دو هشتگ مرتبط داشته باش.
-- متن روان، کاربردی و قابل انتشار باشد.
+- متن روان و قابل انتشار باشد.
 - حداکثر 850 کاراکتر باشد.
 - آیدی کانال را ننویس.
-- فقط نسخه نهایی و کامل را برگردان.
-
-متن اصلاح‌شده:
+- فقط نسخه نهایی را برگردان.
 """
 
     return groq_request(
         [
-            {
-                "role": "system",
-                "content": (
-                    "تو ویراستار حرفه‌ای محتوای فارسی هستی. "
-                    "هیچ متن ناقصی را تأیید نمی‌کنی."
-                )
-            },
             {
                 "role": "user",
                 "content": prompt
             }
         ],
         temperature=0.3,
-        max_tokens=1800
+        max_tokens=3000
     )
 
 
@@ -345,19 +364,12 @@ def generate_post():
     post = groq_request(
         [
             {
-                "role": "system",
-                "content": (
-                    "تو نویسنده دقیق محتوای فارسی تکنولوژی هستی. "
-                    "کامل بودن و صحت محتوا از جذابیت ظاهری مهم‌تر است."
-                )
-            },
-            {
                 "role": "user",
                 "content": prompt
             }
         ],
         temperature=0.6,
-        max_tokens=1800
+        max_tokens=3000
     )
 
     last_error = "Unknown validation error"
@@ -370,23 +382,22 @@ def generate_post():
 
             validate_post(post, copy_prompt, category)
 
-            print(f"Post passed quality check on attempt {attempt + 1}.")
+            print(
+                f"Post passed quality check on attempt {attempt + 1}."
+            )
+
             return post, copy_prompt
 
         except ValueError as error:
             last_error = str(error)
+
             print(
-                f"QUALITY CHECK FAILED ({attempt + 1}/{MAX_ATTEMPTS}): "
-                f"{last_error}"
+                f"QUALITY CHECK FAILED ({attempt + 1}/"
+                f"{MAX_ATTEMPTS}): {last_error}"
             )
 
             if attempt < MAX_ATTEMPTS - 1:
-                raw_post = post
-                post = repair_post(
-                    raw_post,
-                    category,
-                    last_error
-                )
+                post = repair_post(post, category, last_error)
 
     raise RuntimeError(
         "Post rejected after quality checks. "
@@ -417,19 +428,12 @@ Requirements:
     return groq_request(
         [
             {
-                "role": "system",
-                "content": (
-                    "You write professional English prompts "
-                    "for AI image generation."
-                )
-            },
-            {
                 "role": "user",
                 "content": prompt
             }
         ],
         temperature=0.6,
-        max_tokens=500
+        max_tokens=1500
     )
 
 
@@ -506,7 +510,10 @@ def publish(post, copy_prompt, image_bytes):
     caption_parts.append(html.escape(CHANNEL))
     caption = "\n\n".join(caption_parts)
 
-    if len(post.replace(COPY_MARKER, copy_prompt)) + len(CHANNEL) > 950:
+    plain_caption = post.replace(COPY_MARKER, copy_prompt)
+    plain_caption += "\n\n" + CHANNEL
+
+    if len(plain_caption) > MAX_CAPTION_LENGTH:
         raise RuntimeError("Caption is too long. Publication cancelled.")
 
     response = requests.post(
@@ -531,7 +538,7 @@ def publish(post, copy_prompt, image_bytes):
     if not result.get("ok"):
         raise RuntimeError(f"Telegram error: {result}")
 
-    print("Photo and complete post published successfully!")
+    print("Photo and formatted post published successfully!")
 
 
 def main():
