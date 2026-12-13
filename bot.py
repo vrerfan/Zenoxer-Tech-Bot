@@ -6,6 +6,7 @@ import re
 import base64
 import html
 import requests
+import unicodedata
 from pathlib import Path
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -19,8 +20,9 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 HISTORY = Path("posted_history.json")
-MAX_CAPTION_LENGTH = 1000
+MAX_CAPTION_LENGTH = 950
 COPY_MARKER = "{{COPY_BLOCK}}"
+MAX_ATTEMPTS = 3
 
 CATEGORIES = [
     "پرامپت سرگرم‌کننده و خلاقانه برای ChatGPT و Gemini",
@@ -36,13 +38,14 @@ CATEGORIES = [
 def load_history():
     if HISTORY.exists():
         try:
-            return json.loads(HISTORY.read_text(encoding="utf-8"))
+            data = json.loads(HISTORY.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
         except (json.JSONDecodeError, OSError):
             return []
     return []
 
 
-def groq_request(messages, temperature=0.7, max_tokens=1400):
+def groq_request(messages, temperature=0.6, max_tokens=1800):
     response = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={
@@ -71,129 +74,324 @@ def groq_request(messages, temperature=0.7, max_tokens=1400):
     return content.strip()
 
 
-def generate_post():
-    history = load_history()
-    category = random.choice(CATEGORIES)
+def clean_text(text):
+    text = text.replace("**", "")
+    text = text.replace("__", "")
+    text = text.replace("##", "")
+    text = text.replace("https://t.me/Zenoxer_yt", "")
+    text = text.replace(CHANNEL, "")
+    return text.strip()
 
-    prompt = f"""
-یک پست جذاب و کاربردی فارسی برای کانال تلگرام تکنولوژی بنویس.
 
-موضوع:
-{category}
-
-قوانین:
-- عنوان جذاب و کنجکاوی‌برانگیز داشته باشد.
-- از ایموجی‌های مرتبط و متنوع استفاده کن.
-- متن مرتب، روان و قابل فهم باشد.
-- طول کلی پست حدود 60 تا 100 کلمه باشد.
-- اطلاعات فنی و آمار را جعل نکن.
-- ابزارها را بدون اطمینان رایگان معرفی نکن.
-- موضوعات قبلی را تکرار نکن.
-- دقیقاً دو هشتگ مرتبط داشته باشد.
-- آیدی کانال را ننویس؛ کد آن را اضافه می‌کند.
-- از Markdown مثل ** و ## استفاده نکن.
-
-اگر موضوع نیازمند ارائه پرامپت است:
-1. ابتدا یک توضیح کوتاه بنویس.
-2. پرامپت کامل و آماده استفاده را بین این دو نشانگر قرار بده:
-[[PROMPT_START]]
-متن کامل پرامپت
-[[PROMPT_END]]
-3. پرامپت باید به زبان مناسب ابزار مقصد و قابل کپی باشد.
-4. خود پرامپت ترجیحاً کوتاه، دقیق و کاربردی باشد.
-5. هیچ متن دیگری را داخل نشانگرها قرار نده.
-
-اگر موضوع پرامپتی نیست، از نشانگرها استفاده نکن.
-
-موضوعات قبلی:
-{json.dumps(history[-40:], ensure_ascii=False)}
-
-فقط متن نهایی پست را بنویس.
-"""
-
-    post = groq_request([
-        {
-            "role": "system",
-            "content": (
-                "تو نویسنده دقیق و خلاق محتوای فارسی تکنولوژی هستی. "
-                "از اطلاعات ساختگی و تکراری پرهیز می‌کنی."
-            )
-        },
-        {
-            "role": "user",
-            "content": prompt
-        }
-    ])
-
-    post = post.replace("**", "")
-    post = post.replace("__", "")
-    post = post.replace("##", "")
-    post = post.replace("https://t.me/Zenoxer_yt", "")
-    post = post.replace("@Zenoxer_yt", "")
-    post = post.strip()
-
-    copy_prompt = ""
-
-    match = re.search(
+def extract_prompt(post):
+    matches = list(re.finditer(
         r"\[\[PROMPT_START\]\](.*?)\[\[PROMPT_END\]\]",
         post,
         flags=re.DOTALL
-    )
+    ))
 
-    if match:
-        copy_prompt = match.group(1).strip()
+    if len(matches) > 1:
+        raise ValueError("Multiple prompt blocks found.")
 
-        if not copy_prompt:
-            raise RuntimeError("The generated prompt is empty.")
+    if not matches:
+        if "[[PROMPT_START]]" in post or "[[PROMPT_END]]" in post:
+            raise ValueError("Incomplete prompt markers.")
+        return post, ""
 
-        before = post[:match.start()].strip()
-        after = post[match.end():].strip()
+    match = matches[0]
+    copy_prompt = match.group(1).strip()
 
-        post = before + "\n\n" + COPY_MARKER + "\n\n" + after
+    if not copy_prompt:
+        raise ValueError("The prompt is empty.")
 
-    elif "پرامپت" in category:
-        raise RuntimeError(
-            "AI did not return the required copyable prompt markers."
-        )
+    before = post[:match.start()].strip()
+    after = post[match.end():].strip()
 
-    hashtags = re.findall(
+    parts = [part for part in [before, after] if part]
+    cleaned_post = "\n\n".join(parts)
+
+    if before:
+        cleaned_post = before + "\n\n" + COPY_MARKER
+        if after:
+            cleaned_post += "\n\n" + after
+    else:
+        cleaned_post = COPY_MARKER
+        if after:
+            cleaned_post += "\n\n" + after
+
+    return cleaned_post, copy_prompt
+
+
+def remove_trailing_emoji(text):
+    text = text.rstrip()
+
+    while text:
+        char = text[-1]
+        category = unicodedata.category(char)
+
+        if (
+            category in ("So", "Sk", "Mn", "Cf")
+            or char in ("\ufe0f", "\u200d", "\u20e3")
+        ):
+            text = text[:-1].rstrip()
+        else:
+            break
+
+    return text
+
+
+def normalize_hashtags(post):
+    tags = re.findall(
         r"(?<!\w)#[\w\u0600-\u06FF]+",
         post
     )
 
-    if len(hashtags) > 2:
-        for tag in hashtags[2:]:
+    if len(tags) > 2:
+        for tag in tags[2:]:
             post = post.replace(tag, "", 1)
 
-    elif len(hashtags) < 2:
+    elif len(tags) < 2:
         defaults = ["#تکنولوژی", "#ترفند_موبایل"]
 
         for tag in defaults:
             if tag not in post:
                 post += "\n" + tag
 
-            if len(re.findall(
+            current = re.findall(
                 r"(?<!\w)#[\w\u0600-\u06FF]+",
                 post
-            )) >= 2:
+            )
+
+            if len(current) >= 2:
                 break
 
-    post = post.strip()
+    return post.strip()
+
+
+def validate_post(post, copy_prompt, category):
+    if not post or len(post.strip()) < 80:
+        raise ValueError("Post is too short.")
+
+    if category.startswith("پرامپت") and not copy_prompt:
+        raise ValueError("A complete copyable prompt is required.")
+
+    if COPY_MARKER in post and not copy_prompt:
+        raise ValueError("Prompt marker exists but prompt is missing.")
+
+    if copy_prompt and len(copy_prompt) < 15:
+        raise ValueError("The prompt is too short.")
+
+    if copy_prompt and len(copy_prompt) > 450:
+        raise ValueError("The prompt is too long for the caption.")
+
+    # Check that numbered instructions are complete.
+    numbered_steps = re.findall(
+        r"(?m)^\s*([1-9])(?:\ufe0f?\u20e3|[.)])",
+        post
+    )
+
+    if numbered_steps:
+        numbers = [int(number) for number in numbered_steps]
+
+        if len(numbers) < 2:
+            raise ValueError(
+                "The tutorial contains only one numbered step."
+            )
+
+        expected = list(range(1, len(numbers) + 1))
+
+        if numbers != expected:
+            raise ValueError("Tutorial numbering is incomplete.")
+
+    # Check the final sentence, excluding hashtags and channel handle.
+    body = re.sub(
+        r"(?<!\w)#[\w\u0600-\u06FF]+",
+        "",
+        post
+    )
+
+    body = body.replace(COPY_MARKER, "")
+    body = body.strip()
 
     if copy_prompt:
-        plain_caption = post.replace(COPY_MARKER, copy_prompt)
-    else:
-        plain_caption = post
+        body = body.replace(copy_prompt, "")
 
+    body = body.strip()
+
+    if not body:
+        raise ValueError("The post body is empty.")
+
+    final_line = body.splitlines()[-1].strip()
+    final_line = remove_trailing_emoji(final_line)
+
+    if not final_line:
+        raise ValueError("The post ends with an empty line.")
+
+    if not re.search(r"[.!؟?؛:»”\")\]]$", final_line):
+        raise ValueError("The final sentence appears incomplete.")
+
+    plain_caption = post.replace(COPY_MARKER, copy_prompt)
+    plain_caption = normalize_hashtags(plain_caption)
     plain_caption += "\n\n" + CHANNEL
 
     if len(plain_caption) > MAX_CAPTION_LENGTH:
-        raise RuntimeError(
-            "Post is too long for Telegram photo caption. "
-            f"Length: {len(plain_caption)}"
-        )
+        raise ValueError("Post exceeds Telegram caption length.")
 
-    return post, copy_prompt
+    return True
+
+
+def build_generation_prompt(category, history):
+    return f"""
+یک پست کامل، دقیق و کاربردی فارسی برای کانال تلگرام تکنولوژی بنویس.
+
+موضوع:
+{category}
+
+قوانین ضروری:
+- عنوان جذاب و کنجکاوی‌برانگیز داشته باشد.
+- متن حدود 70 تا 110 کلمه باشد.
+- از ایموجی‌های مرتبط استفاده کن.
+- آموزش باید از ابتدا تا انتها کامل باشد.
+- هیچ جمله‌ای نباید نیمه‌کاره بماند.
+- اگر آموزش مرحله‌ای است، تمام مراحل ضروری را بنویس.
+- هرگز فهرست را با یک مرحله شروع نکن و نیمه‌کاره رها نکن.
+- مراحل آموزشی باید شماره‌گذاری منظم داشته باشند.
+- مراحل باید واقعاً قابل اجرا و مرتبط با موضوع باشند.
+- اطلاعات فنی، آمار، قابلیت‌ها و مسیر تنظیمات را جعل نکن.
+- اگر از صحت موضوع مطمئن نیستی، موضوع دیگری انتخاب کن.
+- ابزار را بدون اطمینان رایگان معرفی نکن.
+- موضوعات قبلی را تکرار نکن.
+- دقیقاً دو هشتگ مرتبط داشته باشد.
+- آیدی کانال را ننویس.
+- از Markdown مثل ** و ## استفاده نکن.
+- متن باید کمتر از 850 کاراکتر باشد.
+
+اگر موضوع پرامپتی است:
+- یک توضیح کوتاه بنویس.
+- پرامپت کامل و آماده استفاده ارائه کن.
+- پرامپت را دقیقاً بین این نشانگرها قرار بده:
+
+[[PROMPT_START]]
+متن کامل پرامپت
+[[PROMPT_END]]
+
+- هیچ متن دیگری داخل نشانگرها نباشد.
+- پرامپت باید کاربردی و قابل کپی باشد.
+
+موضوعات قبلی:
+{json.dumps(history[-40:], ensure_ascii=False)}
+
+فقط متن نهایی را بنویس.
+"""
+
+
+def repair_post(post, category, reason):
+    prompt = f"""
+متن زیر برای انتشار در کانال تلگرام ناقص یا دارای ایراد است.
+
+موضوع:
+{category}
+
+ایراد تشخیص داده‌شده:
+{reason}
+
+متن فعلی:
+{post}
+
+وظیفه:
+- کل پست را از ابتدا تا انتها بازنویسی کن.
+- جمله‌های ناقص را کامل کن.
+- اگر آموزش مرحله‌ای است، تمام مراحل لازم را بنویس.
+- اگر مرحله‌ای شروع شده، آن را کامل کن.
+- اطلاعات جدید و تأییدنشده اختراع نکن.
+- اگر پرامپت وجود دارد، نشانگرهای زیر را دقیقاً حفظ کن:
+[[PROMPT_START]]
+متن کامل پرامپت
+[[PROMPT_END]]
+- دقیقاً دو هشتگ مرتبط داشته باش.
+- متن روان، کاربردی و قابل انتشار باشد.
+- حداکثر 850 کاراکتر باشد.
+- آیدی کانال را ننویس.
+- فقط نسخه نهایی و کامل را برگردان.
+
+متن اصلاح‌شده:
+"""
+
+    return groq_request(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "تو ویراستار حرفه‌ای محتوای فارسی هستی. "
+                    "هیچ متن ناقصی را تأیید نمی‌کنی."
+                )
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        temperature=0.3,
+        max_tokens=1800
+    )
+
+
+def generate_post():
+    history = load_history()
+    category = random.choice(CATEGORIES)
+
+    prompt = build_generation_prompt(category, history)
+
+    post = groq_request(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "تو نویسنده دقیق محتوای فارسی تکنولوژی هستی. "
+                    "کامل بودن و صحت محتوا از جذابیت ظاهری مهم‌تر است."
+                )
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        temperature=0.6,
+        max_tokens=1800
+    )
+
+    last_error = "Unknown validation error"
+
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            post = clean_text(post)
+            post, copy_prompt = extract_prompt(post)
+            post = normalize_hashtags(post)
+
+            validate_post(post, copy_prompt, category)
+
+            print(f"Post passed quality check on attempt {attempt + 1}.")
+            return post, copy_prompt
+
+        except ValueError as error:
+            last_error = str(error)
+            print(
+                f"QUALITY CHECK FAILED ({attempt + 1}/{MAX_ATTEMPTS}): "
+                f"{last_error}"
+            )
+
+            if attempt < MAX_ATTEMPTS - 1:
+                raw_post = post
+                post = repair_post(
+                    raw_post,
+                    category,
+                    last_error
+                )
+
+    raise RuntimeError(
+        "Post rejected after quality checks. "
+        f"Last error: {last_error}"
+    )
 
 
 def generate_image_prompt(post, copy_prompt):
@@ -260,14 +458,11 @@ def generate_image(image_prompt):
 
     content_type = response.headers.get("content-type", "")
 
-    # Cloudflare may return the PNG directly.
     if content_type.startswith("image/") or response.content.startswith(
         b"\x89PNG"
     ):
         image_bytes = response.content
-
     else:
-        # Also support a JSON response containing a Base64 image.
         result = response.json()
 
         if not result.get("success"):
@@ -294,7 +489,8 @@ def publish(post, copy_prompt, image_bytes):
     if COPY_MARKER in post:
         before, after = post.split(COPY_MARKER, 1)
 
-        caption_parts.append(html.escape(before.strip()))
+        if before.strip():
+            caption_parts.append(html.escape(before.strip()))
 
         caption_parts.append(
             "<pre><code>"
@@ -304,13 +500,14 @@ def publish(post, copy_prompt, image_bytes):
 
         if after.strip():
             caption_parts.append(html.escape(after.strip()))
-
     else:
         caption_parts.append(html.escape(post))
 
     caption_parts.append(html.escape(CHANNEL))
-
     caption = "\n\n".join(caption_parts)
+
+    if len(post.replace(COPY_MARKER, copy_prompt)) + len(CHANNEL) > 950:
+        raise RuntimeError("Caption is too long. Publication cancelled.")
 
     response = requests.post(
         f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
@@ -334,13 +531,15 @@ def publish(post, copy_prompt, image_bytes):
     if not result.get("ok"):
         raise RuntimeError(f"Telegram error: {result}")
 
-    print("Photo and formatted post published successfully!")
+    print("Photo and complete post published successfully!")
 
 
 def main():
     print("Generating a new post...")
 
     post, copy_prompt = generate_post()
+
+    print("Post passed quality control.")
 
     print("Creating image prompt...")
 
@@ -350,12 +549,11 @@ def main():
 
     image_bytes = generate_image(image_prompt)
 
-    print("Publishing photo and formatted caption to Telegram...")
+    print("Publishing photo and formatted caption...")
 
     publish(post, copy_prompt, image_bytes)
 
     history = load_history()
-
     title = post.splitlines()[0][:150]
     history.append(title)
 
