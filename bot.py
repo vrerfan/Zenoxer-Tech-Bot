@@ -6,17 +6,18 @@ import requests
 from pathlib import Path
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-API_KEY = os.environ["GEMINI_API_KEY"]
+API_KEY = os.environ["GROQ_API_KEY"]
+
 CHANNEL = "@Zenoxer_yt"
 CHANNEL_LINK = "https://t.me/Zenoxer_yt"
-MODEL = "gemini-2.5-flash"
 
+MODEL = "llama-3.3-70b-versatile"
 HISTORY = Path("posted_history.json")
 
 CATEGORIES = [
     "پرامپت سرگرم‌کننده برای ChatGPT و Gemini",
-    "ترفند مخفی اندروید و آیفون",
-    "معرفی ابزار و اپلیکیشن رایگان موبایل",
+    "ترفند کاربردی اندروید و آیفون",
+    "معرفی ابزار و اپلیکیشن موبایل",
     "امنیت دیجیتال و حریم خصوصی",
     "آزمایش جالب و بی‌خطر با گوشی",
     "پرامپت تصویری خلاقانه",
@@ -33,58 +34,66 @@ def generate_post():
     category = random.choice(CATEGORIES)
 
     prompt = f"""
-تو نویسنده حرفه‌ای یک کانال فارسی تکنولوژی موبایل هستی.
+یک پست حرفه‌ای و جذاب فارسی برای کانال تلگرامی تکنولوژی تولید کن.
 
-یک پست جدید و جذاب درباره این موضوع تولید کن:
-{category}
+موضوع: {category}
 
-عنوان و متن باید:
-- فارسی روان و طبیعی باشند.
-- از ایموجی‌های جذاب و مرتبط استفاده کنند.
-- کاربردی، سرگرم‌کننده و قابل فهم باشند.
-- پاراگراف‌های کوتاه و منظم داشته باشند.
-- در صورت نیاز پرامپت کامل و قابل کپی ارائه کنند.
-- اطلاعات فنی و امنیتی ساختگی نداشته باشند.
-- موضوعات قبلی را تکرار نکنند.
-- در آموزش‌ها مراحل را دقیق توضیح بدهند.
-- در معرفی ابزارها، رایگان بودن را بدون اطمینان ادعا نکنند.
-- تبلیغ و دعوت به عضویت نداشته باشند.
+قوانین:
+- عنوان جذاب و کنجکاوکننده داشته باش.
+- از ایموجی‌های مرتبط و به‌اندازه استفاده کن.
+- متن کاربردی، دقیق و قابل فهم باشد.
+- پاراگراف‌ها کوتاه و منظم باشند.
+- اگر پرامپت می‌دهی، کامل و قابل کپی باشد.
+- مراحل آموزش را دقیق بنویس.
+- اطلاعات فنی، قابلیت‌ها و آمار را جعل نکن.
+- درباره رایگان بودن ابزارها بدون اطمینان ادعا نکن.
+- موضوعات قبلی را تکرار نکن.
+- تبلیغ یا دعوت به عضویت ننویس.
 
 موضوعات قبلی:
 {json.dumps(history[-40:], ensure_ascii=False)}
 
-قانون مهم:
-در انتهای پست فقط لینک زیر را قرار بده:
+در پایان فقط این لینک را در یک خط جداگانه قرار بده:
 {CHANNEL_LINK}
 
-بعد از لینک هیچ متنی ننویس.
-فقط پست نهایی را خروجی بده.
+هیچ متنی بعد از لینک ننویس.
+فقط متن نهایی پست را برگردان.
 """
 
     response = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-        headers={"x-goog-api-key": API_KEY},
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {API_KEY}",
+            "Content-Type": "application/json"
+        },
         json={
-            "system_instruction": {
-                "parts": [{"text": "تو یک تولیدکننده محتوای حرفه‌ای فارسی هستی."}]
-            },
-            "contents": [{
-                "parts": [{"text": prompt}]
-            }],
-            "generationConfig": {
-                "temperature": 0.9,
-                "maxOutputTokens": 1800
-            }
+            "model": MODEL,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "تو نویسنده حرفه‌ای محتوای فارسی تکنولوژی موبایل هستی."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            "temperature": 0.8,
+            "max_tokens": 1800
         },
         timeout=90
     )
 
     response.raise_for_status()
     data = response.json()
-    post = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    post = data["choices"][0]["message"]["content"].strip()
 
     post = post.replace(CHANNEL_LINK, "").strip()
     post += "\n\n" + CHANNEL_LINK
+
+    if len(post) > 4000:
+        post = post[:3900].rsplit("\n", 1)[0].strip()
+        post += "\n\n" + CHANNEL_LINK
 
     return post
 
