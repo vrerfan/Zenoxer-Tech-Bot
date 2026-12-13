@@ -4,6 +4,7 @@ import json
 import random
 import re
 import base64
+import html
 import requests
 from pathlib import Path
 
@@ -13,11 +14,13 @@ CLOUDFLARE_ACCOUNT_ID = os.environ["CLOUDFLARE_ACCOUNT_ID"]
 CLOUDFLARE_API_TOKEN = os.environ["CLOUDFLARE_API_TOKEN"]
 
 CHANNEL = "@Zenoxer_yt"
-MODEL = "openai/gpt-oss-120b"
+
+GROQ_MODEL = "openai/gpt-oss-120b"
 IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 HISTORY = Path("posted_history.json")
-MAX_CAPTION_LENGTH = 950
+MAX_CAPTION_LENGTH = 1000
+COPY_MARKER = "{{COPY_BLOCK}}"
 
 CATEGORIES = [
     "پرامپت سرگرم‌کننده و خلاقانه برای ChatGPT و Gemini",
@@ -39,7 +42,7 @@ def load_history():
     return []
 
 
-def groq_request(messages, temperature=0.7, max_tokens=1200):
+def groq_request(messages, temperature=0.7, max_tokens=1400):
     response = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={
@@ -47,7 +50,7 @@ def groq_request(messages, temperature=0.7, max_tokens=1200):
             "Content-Type": "application/json"
         },
         json={
-            "model": MODEL,
+            "model": GROQ_MODEL,
             "messages": messages,
             "temperature": temperature,
             "max_completion_tokens": max_tokens
@@ -73,27 +76,34 @@ def generate_post():
     category = random.choice(CATEGORIES)
 
     prompt = f"""
-یک پست کوتاه و جذاب فارسی برای کانال تلگرام تکنولوژی تولید کن.
+یک پست جذاب و کاربردی فارسی برای کانال تلگرام تکنولوژی بنویس.
 
 موضوع:
 {category}
 
 قوانین:
-- متن حدود 60 تا 90 کلمه باشد.
 - عنوان جذاب و کنجکاوی‌برانگیز داشته باشد.
 - از ایموجی‌های مرتبط و متنوع استفاده کن.
-- متن مرتب، ساده و کاربردی باشد.
-- اگر پرامپت می‌دهی، کامل و آماده کپی باشد.
-- اگر آموزش می‌دهی، فقط مراحل ضروری را بنویس.
-- از Markdown مثل ** و ## استفاده نکن.
-- اطلاعات، آمار، قابلیت‌ها و مشخصات فنی را جعل نکن.
-- از ادعاهای قطعی درباره آینده و فناوری‌های تأییدنشده پرهیز کن.
-- اگر از صحت موضوع مطمئن نیستی، موضوع دیگری انتخاب کن.
-- اپلیکیشن یا ابزار را بدون اطمینان رایگان معرفی نکن.
+- متن مرتب، روان و قابل فهم باشد.
+- طول کلی پست حدود 60 تا 100 کلمه باشد.
+- اطلاعات فنی و آمار را جعل نکن.
+- ابزارها را بدون اطمینان رایگان معرفی نکن.
 - موضوعات قبلی را تکرار نکن.
-- دقیقاً دو هشتگ مرتبط در انتهای متن قرار بده.
-- آیدی کانال را خودت ننویس؛ کد آن را اضافه می‌کند.
-- متن باید کمتر از 950 کاراکتر باشد.
+- دقیقاً دو هشتگ مرتبط داشته باشد.
+- آیدی کانال را ننویس؛ کد آن را اضافه می‌کند.
+- از Markdown مثل ** و ## استفاده نکن.
+
+اگر موضوع نیازمند ارائه پرامپت است:
+1. ابتدا یک توضیح کوتاه بنویس.
+2. پرامپت کامل و آماده استفاده را بین این دو نشانگر قرار بده:
+[[PROMPT_START]]
+متن کامل پرامپت
+[[PROMPT_END]]
+3. پرامپت باید به زبان مناسب ابزار مقصد و قابل کپی باشد.
+4. خود پرامپت ترجیحاً کوتاه، دقیق و کاربردی باشد.
+5. هیچ متن دیگری را داخل نشانگرها قرار نده.
+
+اگر موضوع پرامپتی نیست، از نشانگرها استفاده نکن.
 
 موضوعات قبلی:
 {json.dumps(history[-40:], ensure_ascii=False)}
@@ -104,7 +114,10 @@ def generate_post():
     post = groq_request([
         {
             "role": "system",
-            "content": "تو نویسنده دقیق و خلاق محتوای فارسی تکنولوژی هستی. از اطلاعات ساختگی پرهیز می‌کنی."
+            "content": (
+                "تو نویسنده دقیق و خلاق محتوای فارسی تکنولوژی هستی. "
+                "از اطلاعات ساختگی و تکراری پرهیز می‌کنی."
+            )
         },
         {
             "role": "user",
@@ -119,7 +132,34 @@ def generate_post():
     post = post.replace("@Zenoxer_yt", "")
     post = post.strip()
 
-    hashtags = re.findall(r"(?<!\w)#[\w\u0600-\u06FF]+", post)
+    copy_prompt = ""
+
+    match = re.search(
+        r"\[\[PROMPT_START\]\](.*?)\[\[PROMPT_END\]\]",
+        post,
+        flags=re.DOTALL
+    )
+
+    if match:
+        copy_prompt = match.group(1).strip()
+
+        if not copy_prompt:
+            raise RuntimeError("The generated prompt is empty.")
+
+        before = post[:match.start()].strip()
+        after = post[match.end():].strip()
+
+        post = before + "\n\n" + COPY_MARKER + "\n\n" + after
+
+    elif "پرامپت" in category:
+        raise RuntimeError(
+            "AI did not return the required copyable prompt markers."
+        )
+
+    hashtags = re.findall(
+        r"(?<!\w)#[\w\u0600-\u06FF]+",
+        post
+    )
 
     if len(hashtags) > 2:
         for tag in hashtags[2:]:
@@ -127,37 +167,52 @@ def generate_post():
 
     elif len(hashtags) < 2:
         defaults = ["#تکنولوژی", "#ترفند_موبایل"]
+
         for tag in defaults:
             if tag not in post:
                 post += "\n" + tag
-            if len(re.findall(r"(?<!\w)#[\w\u0600-\u06FF]+", post)) >= 2:
+
+            if len(re.findall(
+                r"(?<!\w)#[\w\u0600-\u06FF]+",
+                post
+            )) >= 2:
                 break
 
-    post = post.rstrip() + "\n\n@Zenoxer_yt"
+    post = post.strip()
 
-    if len(post) > MAX_CAPTION_LENGTH:
+    if copy_prompt:
+        plain_caption = post.replace(COPY_MARKER, copy_prompt)
+    else:
+        plain_caption = post
+
+    plain_caption += "\n\n" + CHANNEL
+
+    if len(plain_caption) > MAX_CAPTION_LENGTH:
         raise RuntimeError(
-            f"Post is too long for a Telegram photo caption: {len(post)} characters."
+            "Post is too long for Telegram photo caption. "
+            f"Length: {len(plain_caption)}"
         )
 
-    return post
+    return post, copy_prompt
 
 
-def generate_image_prompt(post):
+def generate_image_prompt(post, copy_prompt):
+    clean_post = post.replace(COPY_MARKER, copy_prompt)
+
     prompt = f"""
-Create one detailed English image-generation prompt based on this Persian
-technology Telegram post:
+Create one professional image-generation prompt in English
+based on this Persian technology post:
 
-{post}
+{clean_post}
 
 Requirements:
-- Visually represent the main subject of the post.
-- Create a polished, attractive technology editorial image.
-- Square composition, suitable for a Telegram channel.
-- Clear main subject and visually interesting background.
-- Realistic lighting and professional quality.
-- No text, letters, numbers, logos, watermarks or captions.
-- Do not create a collage or split-screen.
+- Visually represent the main subject.
+- Professional technology editorial photography.
+- Square composition for Telegram.
+- Attractive lighting and realistic details.
+- Clear main subject.
+- No text, letters, numbers, logos or watermarks.
+- No collage or split screen.
 - Return only the English image prompt.
 """
 
@@ -165,7 +220,10 @@ Requirements:
         [
             {
                 "role": "system",
-                "content": "You write high-quality English prompts for AI image generation."
+                "content": (
+                    "You write professional English prompts "
+                    "for AI image generation."
+                )
             },
             {
                 "role": "user",
@@ -200,20 +258,29 @@ def generate_image(image_prompt):
         print("CLOUDFLARE ERROR:", response.status_code, response.text)
         response.raise_for_status()
 
-    result = response.json()
+    content_type = response.headers.get("content-type", "")
 
-    if not result.get("success"):
-        raise RuntimeError(f"Cloudflare image generation failed: {result}")
+    # Cloudflare may return the PNG directly.
+    if content_type.startswith("image/") or response.content.startswith(
+        b"\x89PNG"
+    ):
+        image_bytes = response.content
 
-    image_base64 = result.get("result", {}).get("image")
+    else:
+        # Also support a JSON response containing a Base64 image.
+        result = response.json()
 
-    if not image_base64:
-        raise RuntimeError("Cloudflare returned no image.")
+        if not result.get("success"):
+            raise RuntimeError(
+                f"Cloudflare image generation failed: {result}"
+            )
 
-    try:
+        image_base64 = result.get("result", {}).get("image")
+
+        if not image_base64:
+            raise RuntimeError("Cloudflare returned no image.")
+
         image_bytes = base64.b64decode(image_base64)
-    except Exception as error:
-        raise RuntimeError("Could not decode generated image.") from error
 
     if not image_bytes:
         raise RuntimeError("Generated image is empty.")
@@ -221,15 +288,39 @@ def generate_image(image_prompt):
     return image_bytes
 
 
-def publish(post, image_bytes):
+def publish(post, copy_prompt, image_bytes):
+    caption_parts = []
+
+    if COPY_MARKER in post:
+        before, after = post.split(COPY_MARKER, 1)
+
+        caption_parts.append(html.escape(before.strip()))
+
+        caption_parts.append(
+            "<pre><code>"
+            + html.escape(copy_prompt)
+            + "</code></pre>"
+        )
+
+        if after.strip():
+            caption_parts.append(html.escape(after.strip()))
+
+    else:
+        caption_parts.append(html.escape(post))
+
+    caption_parts.append(html.escape(CHANNEL))
+
+    caption = "\n\n".join(caption_parts)
+
     response = requests.post(
         f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
         data={
             "chat_id": CHANNEL,
-            "caption": post
+            "caption": caption,
+            "parse_mode": "HTML"
         },
         files={
-            "photo": ("zenoxer.jpg", image_bytes, "image/jpeg")
+            "photo": ("zenoxer.png", image_bytes, "image/png")
         },
         timeout=120
     )
@@ -243,27 +334,28 @@ def publish(post, image_bytes):
     if not result.get("ok"):
         raise RuntimeError(f"Telegram error: {result}")
 
-    print("Photo and post published successfully!")
+    print("Photo and formatted post published successfully!")
 
 
 def main():
     print("Generating a new post...")
 
-    post = generate_post()
+    post, copy_prompt = generate_post()
 
     print("Creating image prompt...")
 
-    image_prompt = generate_image_prompt(post)
+    image_prompt = generate_image_prompt(post, copy_prompt)
 
     print("Generating image with Cloudflare FLUX...")
 
     image_bytes = generate_image(image_prompt)
 
-    print("Publishing photo and caption to Telegram...")
+    print("Publishing photo and formatted caption to Telegram...")
 
-    publish(post, image_bytes)
+    publish(post, copy_prompt, image_bytes)
 
     history = load_history()
+
     title = post.splitlines()[0][:150]
     history.append(title)
 
