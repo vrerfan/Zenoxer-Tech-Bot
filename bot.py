@@ -11,7 +11,9 @@ API_KEY = os.environ["GROQ_API_KEY"]
 CHANNEL = "@Zenoxer_yt"
 CHANNEL_LINK = "https://t.me/Zenoxer_yt"
 
-MODEL = "llama-3.3-70b-versatile"
+# مدل جدید و فعال Groq
+MODEL = "openai/gpt-oss-120b"
+
 HISTORY = Path("posted_history.json")
 
 CATEGORIES = [
@@ -24,10 +26,15 @@ CATEGORIES = [
     "دانستنی جذاب تکنولوژی موبایل"
 ]
 
+
 def load_history():
     if HISTORY.exists():
-        return json.loads(HISTORY.read_text(encoding="utf-8"))
+        try:
+            return json.loads(HISTORY.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return []
     return []
+
 
 def generate_post():
     history = load_history()
@@ -79,23 +86,33 @@ def generate_post():
                 }
             ],
             "temperature": 0.8,
-            "max_tokens": 1800
+            "max_completion_tokens": 1800
         },
-        timeout=90
+        timeout=120
     )
 
-    response.raise_for_status()
-    data = response.json()
-    post = data["choices"][0]["message"]["content"].strip()
+    if not response.ok:
+        print("GROQ STATUS:", response.status_code)
+        print("GROQ ERROR:", response.text)
+        response.raise_for_status()
 
+    data = response.json()
+
+    post = data["choices"][0]["message"]["content"]
+
+    if not post or not post.strip():
+        raise RuntimeError("Groq returned an empty response.")
+
+    post = post.strip()
     post = post.replace(CHANNEL_LINK, "").strip()
     post += "\n\n" + CHANNEL_LINK
 
     if len(post) > 4000:
-        post = post[:3900].rsplit("\n", 1)[0].strip()
+        post = post[:3800].rsplit("\n", 1)[0].strip()
         post += "\n\n" + CHANNEL_LINK
 
     return post
+
 
 def publish(post):
     response = requests.post(
@@ -108,13 +125,26 @@ def publish(post):
         timeout=45
     )
 
-    response.raise_for_status()
+    if not response.ok:
+        print("TELEGRAM STATUS:", response.status_code)
+        print("TELEGRAM ERROR:", response.text)
+        response.raise_for_status()
 
-    if not response.json().get("ok"):
-        raise RuntimeError(response.text)
+    result = response.json()
+
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram error: {result}")
+
+    print("Telegram post published successfully!")
+
 
 def main():
+    print("Generating a new post with Groq...")
+
     post = generate_post()
+
+    print("Publishing post to Telegram...")
+
     publish(post)
 
     history = load_history()
@@ -126,7 +156,8 @@ def main():
         encoding="utf-8"
     )
 
-    print("Successfully published!")
+    print("Successfully published and saved to history!")
+
 
 if __name__ == "__main__":
     main()
