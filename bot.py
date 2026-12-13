@@ -3,25 +3,30 @@ import os
 import json
 import random
 import re
+import base64
 import requests
 from pathlib import Path
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-API_KEY = os.environ["GROQ_API_KEY"]
+GROQ_API_KEY = os.environ["GROQ_API_KEY"]
+CLOUDFLARE_ACCOUNT_ID = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+CLOUDFLARE_API_TOKEN = os.environ["CLOUDFLARE_API_TOKEN"]
 
 CHANNEL = "@Zenoxer_yt"
 MODEL = "openai/gpt-oss-120b"
+IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 HISTORY = Path("posted_history.json")
+MAX_CAPTION_LENGTH = 950
 
 CATEGORIES = [
     "پرامپت سرگرم‌کننده و خلاقانه برای ChatGPT و Gemini",
     "ترفند کاربردی و کمتر شناخته‌شده اندروید و آیفون",
     "معرفی ابزار و اپلیکیشن مفید موبایل",
-    "امنیت دیجیتال، حریم خصوصی و روش‌های کلاهبرداری",
+    "امنیت دیجیتال، حریم خصوصی و تشخیص کلاهبرداری",
     "آزمایش جالب و بی‌خطر با گوشی",
     "پرامپت حرفه‌ای برای ساخت تصاویر هوش مصنوعی",
-    "دانستنی جذاب درباره تکنولوژی موبایل"
+    "دانستنی جذاب و قابل‌اعتماد درباره تکنولوژی موبایل"
 ]
 
 
@@ -34,98 +39,86 @@ def load_history():
     return []
 
 
-def generate_post():
-    history = load_history()
-    category = random.choice(CATEGORIES)
-
-    prompt = f"""
-تو نویسنده خلاق و حرفه‌ای یک کانال تلگرامی تکنولوژی فارسی هستی.
-
-موضوع این پست:
-{category}
-
-سبک نگارش موردنظر:
-
-🎯 متن باید جذاب، خوش‌خوان، مفید و مختصر باشد.
-✨ از ایموجی‌های متنوع و مرتبط برای زیبایی متن استفاده کن.
-🚀 عنوان باید کنجکاوی مخاطب را تحریک کند.
-📌 پاراگراف‌ها کوتاه و مرتب باشند.
-💎 فقط اطلاعات واقعاً مهم را توضیح بده.
-📏 طول معمول پست حدود 100 تا 160 کلمه باشد.
-📚 فقط موضوعات بسیار مهم و آموزشی می‌توانند طولانی‌تر باشند.
-🧩 اگر پرامپت ارائه می‌کنی، کامل و آماده کپی باشد.
-🔢 اگر آموزش مرحله‌ای است، فقط مراحل ضروری را بنویس.
-
-قوانین بسیار مهم:
-
-- از علامت‌های Markdown مثل ** و ## استفاده نکن.
-- هیچ کلمه یا جمله‌ای را با ستاره تزئین نکن.
-- متن نباید شبیه مقاله یا کتاب آموزشی باشد.
-- از جمله‌های تکراری و مقدمه‌های طولانی پرهیز کن.
-- اطلاعات فنی، آمار، قابلیت‌ها و منابع را جعل نکن.
-- اگر درباره موضوعی مطمئن نیستی، ادعای قطعی نکن.
-- ابزارها را بدون بررسی، رایگان معرفی نکن.
-- موضوعات قبلی را تکرار نکن.
-- تبلیغ و دعوت به عضویت ننویس.
-- دقیقاً دو هشتگ فارسی یا انگلیسی مرتبط در انتهای متن قرار بده.
-- بعد از هشتگ‌ها فقط این آیدی را در یک خط جداگانه بنویس:
-@Zenoxer_yt
-
-موضوعات قبلی کانال:
-{json.dumps(history[-40:], ensure_ascii=False)}
-
-فقط متن نهایی پست را تولید کن.
-هیچ توضیحی درباره قوانین ننویس.
-"""
-
+def groq_request(messages, temperature=0.7, max_tokens=1200):
     response = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={
-            "Authorization": f"Bearer {API_KEY}",
+            "Authorization": f"Bearer {GROQ_API_KEY}",
             "Content-Type": "application/json"
         },
         json={
             "model": MODEL,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "تو تولیدکننده محتوای خلاق، دقیق و حرفه‌ای فارسی برای تلگرام هستی. متن‌هایت کوتاه، جذاب و کاربردی هستند."
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            "temperature": 0.85,
-            "max_completion_tokens": 1400
+            "messages": messages,
+            "temperature": temperature,
+            "max_completion_tokens": max_tokens
         },
         timeout=120
     )
 
     if not response.ok:
-        print("GROQ STATUS:", response.status_code)
-        print("GROQ ERROR:", response.text)
+        print("GROQ ERROR:", response.status_code, response.text)
         response.raise_for_status()
 
-    data = response.json()
-    post = data["choices"][0]["message"]["content"]
+    result = response.json()
+    content = result["choices"][0]["message"]["content"]
 
-    if not post or not post.strip():
+    if not content or not content.strip():
         raise RuntimeError("Groq returned an empty response.")
 
-    post = post.strip()
+    return content.strip()
 
-    # حذف فرمت‌های Markdown
+
+def generate_post():
+    history = load_history()
+    category = random.choice(CATEGORIES)
+
+    prompt = f"""
+یک پست کوتاه و جذاب فارسی برای کانال تلگرام تکنولوژی تولید کن.
+
+موضوع:
+{category}
+
+قوانین:
+- متن حدود 60 تا 90 کلمه باشد.
+- عنوان جذاب و کنجکاوی‌برانگیز داشته باشد.
+- از ایموجی‌های مرتبط و متنوع استفاده کن.
+- متن مرتب، ساده و کاربردی باشد.
+- اگر پرامپت می‌دهی، کامل و آماده کپی باشد.
+- اگر آموزش می‌دهی، فقط مراحل ضروری را بنویس.
+- از Markdown مثل ** و ## استفاده نکن.
+- اطلاعات، آمار، قابلیت‌ها و مشخصات فنی را جعل نکن.
+- از ادعاهای قطعی درباره آینده و فناوری‌های تأییدنشده پرهیز کن.
+- اگر از صحت موضوع مطمئن نیستی، موضوع دیگری انتخاب کن.
+- اپلیکیشن یا ابزار را بدون اطمینان رایگان معرفی نکن.
+- موضوعات قبلی را تکرار نکن.
+- دقیقاً دو هشتگ مرتبط در انتهای متن قرار بده.
+- آیدی کانال را خودت ننویس؛ کد آن را اضافه می‌کند.
+- متن باید کمتر از 950 کاراکتر باشد.
+
+موضوعات قبلی:
+{json.dumps(history[-40:], ensure_ascii=False)}
+
+فقط متن نهایی پست را بنویس.
+"""
+
+    post = groq_request([
+        {
+            "role": "system",
+            "content": "تو نویسنده دقیق و خلاق محتوای فارسی تکنولوژی هستی. از اطلاعات ساختگی پرهیز می‌کنی."
+        },
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ])
+
     post = post.replace("**", "")
     post = post.replace("__", "")
     post = post.replace("##", "")
-
-    # حذف آدرس قدیمی و جلوگیری از تکرار آیدی
     post = post.replace("https://t.me/Zenoxer_yt", "")
     post = post.replace("@Zenoxer_yt", "")
     post = post.strip()
 
-    # اطمینان از وجود دقیقاً دو هشتگ
     hashtags = re.findall(r"(?<!\w)#[\w\u0600-\u06FF]+", post)
 
     if len(hashtags) > 2:
@@ -142,26 +135,107 @@ def generate_post():
 
     post = post.rstrip() + "\n\n@Zenoxer_yt"
 
-    if len(post) > 4000:
-        raise RuntimeError("Generated post is too long. Please generate again.")
+    if len(post) > MAX_CAPTION_LENGTH:
+        raise RuntimeError(
+            f"Post is too long for a Telegram photo caption: {len(post)} characters."
+        )
 
     return post
 
 
-def publish(post):
+def generate_image_prompt(post):
+    prompt = f"""
+Create one detailed English image-generation prompt based on this Persian
+technology Telegram post:
+
+{post}
+
+Requirements:
+- Visually represent the main subject of the post.
+- Create a polished, attractive technology editorial image.
+- Square composition, suitable for a Telegram channel.
+- Clear main subject and visually interesting background.
+- Realistic lighting and professional quality.
+- No text, letters, numbers, logos, watermarks or captions.
+- Do not create a collage or split-screen.
+- Return only the English image prompt.
+"""
+
+    return groq_request(
+        [
+            {
+                "role": "system",
+                "content": "You write high-quality English prompts for AI image generation."
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        temperature=0.6,
+        max_tokens=500
+    )
+
+
+def generate_image(image_prompt):
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/{IMAGE_MODEL}"
+    )
+
     response = requests.post(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        json={
-            "chat_id": CHANNEL,
-            "text": post,
-            "disable_web_page_preview": True
+        url,
+        headers={
+            "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+            "Content-Type": "application/json"
         },
-        timeout=45
+        json={
+            "prompt": image_prompt,
+            "steps": 4
+        },
+        timeout=180
     )
 
     if not response.ok:
-        print("TELEGRAM STATUS:", response.status_code)
-        print("TELEGRAM ERROR:", response.text)
+        print("CLOUDFLARE ERROR:", response.status_code, response.text)
+        response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("success"):
+        raise RuntimeError(f"Cloudflare image generation failed: {result}")
+
+    image_base64 = result.get("result", {}).get("image")
+
+    if not image_base64:
+        raise RuntimeError("Cloudflare returned no image.")
+
+    try:
+        image_bytes = base64.b64decode(image_base64)
+    except Exception as error:
+        raise RuntimeError("Could not decode generated image.") from error
+
+    if not image_bytes:
+        raise RuntimeError("Generated image is empty.")
+
+    return image_bytes
+
+
+def publish(post, image_bytes):
+    response = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+        data={
+            "chat_id": CHANNEL,
+            "caption": post
+        },
+        files={
+            "photo": ("zenoxer.jpg", image_bytes, "image/jpeg")
+        },
+        timeout=120
+    )
+
+    if not response.ok:
+        print("TELEGRAM ERROR:", response.status_code, response.text)
         response.raise_for_status()
 
     result = response.json()
@@ -169,7 +243,7 @@ def publish(post):
     if not result.get("ok"):
         raise RuntimeError(f"Telegram error: {result}")
 
-    print("Telegram post published successfully!")
+    print("Photo and post published successfully!")
 
 
 def main():
@@ -177,9 +251,17 @@ def main():
 
     post = generate_post()
 
-    print("Publishing to Telegram...")
+    print("Creating image prompt...")
 
-    publish(post)
+    image_prompt = generate_image_prompt(post)
+
+    print("Generating image with Cloudflare FLUX...")
+
+    image_bytes = generate_image(image_prompt)
+
+    print("Publishing photo and caption to Telegram...")
+
+    publish(post, image_bytes)
 
     history = load_history()
     title = post.splitlines()[0][:150]
