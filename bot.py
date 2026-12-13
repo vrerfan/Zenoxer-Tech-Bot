@@ -2,6 +2,7 @@
 import os
 import json
 import random
+import re
 import requests
 from pathlib import Path
 
@@ -9,21 +10,18 @@ TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 API_KEY = os.environ["GROQ_API_KEY"]
 
 CHANNEL = "@Zenoxer_yt"
-CHANNEL_LINK = "https://t.me/Zenoxer_yt"
-
-# مدل جدید و فعال Groq
 MODEL = "openai/gpt-oss-120b"
 
 HISTORY = Path("posted_history.json")
 
 CATEGORIES = [
-    "پرامپت سرگرم‌کننده برای ChatGPT و Gemini",
-    "ترفند کاربردی اندروید و آیفون",
-    "معرفی ابزار و اپلیکیشن موبایل",
-    "امنیت دیجیتال و حریم خصوصی",
+    "پرامپت سرگرم‌کننده و خلاقانه برای ChatGPT و Gemini",
+    "ترفند کاربردی و کمتر شناخته‌شده اندروید و آیفون",
+    "معرفی ابزار و اپلیکیشن مفید موبایل",
+    "امنیت دیجیتال، حریم خصوصی و روش‌های کلاهبرداری",
     "آزمایش جالب و بی‌خطر با گوشی",
-    "پرامپت تصویری خلاقانه",
-    "دانستنی جذاب تکنولوژی موبایل"
+    "پرامپت حرفه‌ای برای ساخت تصاویر هوش مصنوعی",
+    "دانستنی جذاب درباره تکنولوژی موبایل"
 ]
 
 
@@ -41,30 +39,43 @@ def generate_post():
     category = random.choice(CATEGORIES)
 
     prompt = f"""
-یک پست حرفه‌ای و جذاب فارسی برای کانال تلگرامی تکنولوژی تولید کن.
+تو نویسنده خلاق و حرفه‌ای یک کانال تلگرامی تکنولوژی فارسی هستی.
 
-موضوع: {category}
+موضوع این پست:
+{category}
 
-قوانین:
-- عنوان جذاب و کنجکاوکننده داشته باش.
-- از ایموجی‌های مرتبط و به‌اندازه استفاده کن.
-- متن کاربردی، دقیق و قابل فهم باشد.
-- پاراگراف‌ها کوتاه و منظم باشند.
-- اگر پرامپت می‌دهی، کامل و قابل کپی باشد.
-- مراحل آموزش را دقیق بنویس.
-- اطلاعات فنی، قابلیت‌ها و آمار را جعل نکن.
-- درباره رایگان بودن ابزارها بدون اطمینان ادعا نکن.
+سبک نگارش موردنظر:
+
+🎯 متن باید جذاب، خوش‌خوان، مفید و مختصر باشد.
+✨ از ایموجی‌های متنوع و مرتبط برای زیبایی متن استفاده کن.
+🚀 عنوان باید کنجکاوی مخاطب را تحریک کند.
+📌 پاراگراف‌ها کوتاه و مرتب باشند.
+💎 فقط اطلاعات واقعاً مهم را توضیح بده.
+📏 طول معمول پست حدود 100 تا 160 کلمه باشد.
+📚 فقط موضوعات بسیار مهم و آموزشی می‌توانند طولانی‌تر باشند.
+🧩 اگر پرامپت ارائه می‌کنی، کامل و آماده کپی باشد.
+🔢 اگر آموزش مرحله‌ای است، فقط مراحل ضروری را بنویس.
+
+قوانین بسیار مهم:
+
+- از علامت‌های Markdown مثل ** و ## استفاده نکن.
+- هیچ کلمه یا جمله‌ای را با ستاره تزئین نکن.
+- متن نباید شبیه مقاله یا کتاب آموزشی باشد.
+- از جمله‌های تکراری و مقدمه‌های طولانی پرهیز کن.
+- اطلاعات فنی، آمار، قابلیت‌ها و منابع را جعل نکن.
+- اگر درباره موضوعی مطمئن نیستی، ادعای قطعی نکن.
+- ابزارها را بدون بررسی، رایگان معرفی نکن.
 - موضوعات قبلی را تکرار نکن.
-- تبلیغ یا دعوت به عضویت ننویس.
+- تبلیغ و دعوت به عضویت ننویس.
+- دقیقاً دو هشتگ فارسی یا انگلیسی مرتبط در انتهای متن قرار بده.
+- بعد از هشتگ‌ها فقط این آیدی را در یک خط جداگانه بنویس:
+@Zenoxer_yt
 
-موضوعات قبلی:
+موضوعات قبلی کانال:
 {json.dumps(history[-40:], ensure_ascii=False)}
 
-در پایان فقط این لینک را در یک خط جداگانه قرار بده:
-{CHANNEL_LINK}
-
-هیچ متنی بعد از لینک ننویس.
-فقط متن نهایی پست را برگردان.
+فقط متن نهایی پست را تولید کن.
+هیچ توضیحی درباره قوانین ننویس.
 """
 
     response = requests.post(
@@ -78,15 +89,15 @@ def generate_post():
             "messages": [
                 {
                     "role": "system",
-                    "content": "تو نویسنده حرفه‌ای محتوای فارسی تکنولوژی موبایل هستی."
+                    "content": "تو تولیدکننده محتوای خلاق، دقیق و حرفه‌ای فارسی برای تلگرام هستی. متن‌هایت کوتاه، جذاب و کاربردی هستند."
                 },
                 {
                     "role": "user",
                     "content": prompt
                 }
             ],
-            "temperature": 0.8,
-            "max_completion_tokens": 1800
+            "temperature": 0.85,
+            "max_completion_tokens": 1400
         },
         timeout=120
     )
@@ -97,19 +108,42 @@ def generate_post():
         response.raise_for_status()
 
     data = response.json()
-
     post = data["choices"][0]["message"]["content"]
 
     if not post or not post.strip():
         raise RuntimeError("Groq returned an empty response.")
 
     post = post.strip()
-    post = post.replace(CHANNEL_LINK, "").strip()
-    post += "\n\n" + CHANNEL_LINK
+
+    # حذف فرمت‌های Markdown
+    post = post.replace("**", "")
+    post = post.replace("__", "")
+    post = post.replace("##", "")
+
+    # حذف آدرس قدیمی و جلوگیری از تکرار آیدی
+    post = post.replace("https://t.me/Zenoxer_yt", "")
+    post = post.replace("@Zenoxer_yt", "")
+    post = post.strip()
+
+    # اطمینان از وجود دقیقاً دو هشتگ
+    hashtags = re.findall(r"(?<!\w)#[\w\u0600-\u06FF]+", post)
+
+    if len(hashtags) > 2:
+        for tag in hashtags[2:]:
+            post = post.replace(tag, "", 1)
+
+    elif len(hashtags) < 2:
+        defaults = ["#تکنولوژی", "#ترفند_موبایل"]
+        for tag in defaults:
+            if tag not in post:
+                post += "\n" + tag
+            if len(re.findall(r"(?<!\w)#[\w\u0600-\u06FF]+", post)) >= 2:
+                break
+
+    post = post.rstrip() + "\n\n@Zenoxer_yt"
 
     if len(post) > 4000:
-        post = post[:3800].rsplit("\n", 1)[0].strip()
-        post += "\n\n" + CHANNEL_LINK
+        raise RuntimeError("Generated post is too long. Please generate again.")
 
     return post
 
@@ -139,11 +173,11 @@ def publish(post):
 
 
 def main():
-    print("Generating a new post with Groq...")
+    print("Generating a new post...")
 
     post = generate_post()
 
-    print("Publishing post to Telegram...")
+    print("Publishing to Telegram...")
 
     publish(post)
 
