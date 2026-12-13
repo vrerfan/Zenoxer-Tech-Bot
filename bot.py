@@ -23,15 +23,22 @@ MAX_CAPTION_LENGTH = 950
 COPY_MARKER = "{{COPY_BLOCK}}"
 MAX_ATTEMPTS = 3
 
-CATEGORIES = [
+PROMPT_CATEGORIES = [
     "پرامپت سرگرم‌کننده و خلاقانه برای ChatGPT و Gemini",
-    "ترفند کاربردی و کمتر شناخته‌شده اندروید و آیفون",
+    "پرامپت حرفه‌ای برای ساخت تصاویر هوش مصنوعی"
+]
+
+CATEGORIES = PROMPT_CATEGORIES + [
+    "ترفند کاربردی و واقعی اندروید و آیفون",
     "معرفی ابزار و اپلیکیشن مفید موبایل",
     "امنیت دیجیتال، حریم خصوصی و تشخیص کلاهبرداری",
-    "آزمایش جالب و بی‌خطر با گوشی",
-    "پرامپت حرفه‌ای برای ساخت تصاویر هوش مصنوعی",
+    "اشتباهات رایج کاربران گوشی و راه جلوگیری از آن‌ها",
     "دانستنی جذاب و قابل‌اعتماد درباره تکنولوژی موبایل"
 ]
+
+
+def is_prompt_category(category):
+    return category in PROMPT_CATEGORIES
 
 
 def load_history():
@@ -54,10 +61,7 @@ def groq_request(messages, temperature=0.6, max_tokens=3000):
     last_error = None
 
     for attempt, token_limit in enumerate(token_limits, start=1):
-        print(
-            f"Groq request attempt {attempt}/{len(token_limits)} "
-            f"with {token_limit} tokens..."
-        )
+        print(f"Groq attempt {attempt}/{len(token_limits)}")
 
         response = requests.post(
             "https://api.groq.com/openai/v1/chat/completions",
@@ -89,24 +93,19 @@ def groq_request(messages, temperature=0.6, max_tokens=3000):
             continue
 
         choice = choices[0]
-        message = choice.get("message", {})
-        content = message.get("content")
-        finish_reason = choice.get("finish_reason")
+        content = choice.get("message", {}).get("content")
 
         if content and content.strip():
-            print("Groq generated a valid response.")
             return content.strip()
 
         last_error = (
-            f"Empty content. finish_reason={finish_reason}, "
+            f"Empty content. finish_reason={choice.get('finish_reason')}, "
             f"usage={result.get('usage')}"
         )
-
         print("GROQ EMPTY RESPONSE:", last_error)
 
     raise RuntimeError(
-        "Groq returned an empty response after retries. "
-        + str(last_error)
+        "Groq returned an empty response after retries. " + str(last_error)
     )
 
 
@@ -143,14 +142,10 @@ def extract_prompt(post):
     before = post[:match.start()].strip()
     after = post[match.end():].strip()
 
-    if before:
-        cleaned_post = before + "\n\n" + COPY_MARKER
-        if after:
-            cleaned_post += "\n\n" + after
-    else:
-        cleaned_post = COPY_MARKER
-        if after:
-            cleaned_post += "\n\n" + after
+    cleaned_post = before + "\n\n" + COPY_MARKER if before else COPY_MARKER
+
+    if after:
+        cleaned_post += "\n\n" + after
 
     return cleaned_post, copy_prompt
 
@@ -162,9 +157,8 @@ def remove_trailing_emoji(text):
         char = text[-1]
         category = unicodedata.category(char)
 
-        if (
-            category in ("So", "Sk", "Mn", "Cf")
-            or char in ("\ufe0f", "\u200d", "\u20e3")
+        if category in ("So", "Sk", "Mn", "Cf") or char in (
+            "\ufe0f", "\u200d", "\u20e3"
         ):
             text = text[:-1].rstrip()
         else:
@@ -174,10 +168,7 @@ def remove_trailing_emoji(text):
 
 
 def normalize_hashtags(post):
-    tags = re.findall(
-        r"(?<!\w)#[\w\u0600-\u06FF]+",
-        post
-    )
+    tags = re.findall(r"(?<!\w)#[\w\u0600-\u06FF]+", post)
 
     if len(tags) > 2:
         for tag in tags[2:]:
@@ -191,8 +182,7 @@ def normalize_hashtags(post):
                 post += "\n" + tag
 
             current = re.findall(
-                r"(?<!\w)#[\w\u0600-\u06FF]+",
-                post
+                r"(?<!\w)#[\w\u0600-\u06FF]+", post
             )
 
             if len(current) >= 2:
@@ -205,8 +195,13 @@ def validate_post(post, copy_prompt, category):
     if not post or len(post.strip()) < 80:
         raise ValueError("Post is too short.")
 
-    if category.startswith("پرامپت") and not copy_prompt:
+    prompt_required = is_prompt_category(category)
+
+    if prompt_required and not copy_prompt:
         raise ValueError("A complete copyable prompt is required.")
+
+    if not prompt_required and copy_prompt:
+        raise ValueError("A non-prompt category must not contain a prompt block.")
 
     if COPY_MARKER in post and not copy_prompt:
         raise ValueError("Prompt marker exists but prompt is missing.")
@@ -226,9 +221,7 @@ def validate_post(post, copy_prompt, category):
         numbers = [int(number) for number in numbered_steps]
 
         if len(numbers) < 2:
-            raise ValueError(
-                "The tutorial contains only one numbered step."
-            )
+            raise ValueError("The tutorial contains only one numbered step.")
 
         if numbers != list(range(1, len(numbers) + 1)):
             raise ValueError("Tutorial numbering is incomplete.")
@@ -239,24 +232,20 @@ def validate_post(post, copy_prompt, category):
         post
     )
 
-    body = body.replace(COPY_MARKER, "")
-    body = body.strip()
+    body = body.replace(COPY_MARKER, "").strip()
 
     if copy_prompt:
-        body = body.replace(copy_prompt, "")
-
-    body = body.strip()
+        body = body.replace(copy_prompt, "").strip()
 
     if not body:
         raise ValueError("The post body is empty.")
 
-    final_line = body.splitlines()[-1].strip()
-    final_line = remove_trailing_emoji(final_line)
+    final_line = remove_trailing_emoji(body.splitlines()[-1].strip())
 
     if not final_line:
         raise ValueError("The post ends with an empty line.")
 
-    if not re.search(r"[.!؟?؛:»”\")\]]$", final_line):
+    if not re.search(r'[.!؟?؛:»”")\]]$', final_line):
         raise ValueError("The final sentence appears incomplete.")
 
     plain_caption = post.replace(COPY_MARKER, copy_prompt)
@@ -270,8 +259,32 @@ def validate_post(post, copy_prompt, category):
 
 
 def build_generation_prompt(category, history):
+    prompt_instruction = ""
+
+    if is_prompt_category(category):
+        prompt_instruction = """
+این موضوع حتماً پرامپتی است.
+- یک توضیح کوتاه و جذاب بنویس.
+- یک پرامپت کامل، کاربردی و آماده کپی ارائه کن.
+- متن پرامپت را دقیقاً بین نشانگرهای زیر قرار بده:
+
+[[PROMPT_START]]
+متن کامل پرامپت
+[[PROMPT_END]]
+
+- بدون این نشانگرها پست ناقص محسوب می‌شود.
+- متن داخل نشانگرها فقط خود پرامپت باشد.
+"""
+    else:
+        prompt_instruction = """
+این موضوع پرامپتی نیست.
+- هیچ پرامپتی تولید نکن.
+- از نشانگرهای PROMPT_START و PROMPT_END استفاده نکن.
+- متن باید یک پست آموزشی یا اطلاعاتی کامل باشد.
+"""
+
     return f"""
-یک پست کامل، دقیق و کاربردی فارسی برای کانال تلگرام تکنولوژی بنویس.
+یک پست فارسی کامل، دقیق و کاربردی برای کانال تلگرام تکنولوژی بنویس.
 
 موضوع:
 {category}
@@ -279,33 +292,23 @@ def build_generation_prompt(category, history):
 قوانین ضروری:
 - عنوان جذاب و کنجکاوی‌برانگیز داشته باشد.
 - متن حدود 70 تا 110 کلمه باشد.
-- از ایموجی‌های مرتبط استفاده کن.
+- از ایموجی مرتبط استفاده کن.
 - آموزش باید از ابتدا تا انتها کامل باشد.
-- هیچ جمله‌ای نباید نیمه‌کاره بماند.
-- اگر آموزش مرحله‌ای است، تمام مراحل ضروری را بنویس.
-- فهرست را نیمه‌کاره رها نکن.
-- مراحل آموزشی باید شماره‌گذاری منظم داشته باشند.
-- مراحل باید واقعاً قابل اجرا و مرتبط با موضوع باشند.
+- هیچ جمله‌ای نیمه‌کاره نماند.
+- مراحل آموزشی باید کامل و قابل اجرا باشند.
 - اطلاعات فنی، آمار، قابلیت‌ها و مسیر تنظیمات را جعل نکن.
-- اگر از صحت موضوع مطمئن نیستی، موضوع دیگری انتخاب کن.
+- قابلیت یا گزینه‌ای را که از وجود آن مطمئن نیستی معرفی نکن.
+- هیچ آزمایش ساختگی برای گوشی پیشنهاد نده.
+- اگر درباره صحت موضوع مطمئن نیستی، موضوع دیگری انتخاب کن.
 - ابزار را بدون اطمینان رایگان معرفی نکن.
 - موضوعات قبلی را تکرار نکن.
 - دقیقاً دو هشتگ مرتبط داشته باشد.
 - آیدی کانال را ننویس.
-- از Markdown مثل ** و ## استفاده نکن.
-- متن باید کمتر از 850 کاراکتر باشد.
+- از Markdown استفاده نکن.
+- متن کمتر از 850 کاراکتر باشد.
 
-اگر موضوع پرامپتی است:
-- یک توضیح کوتاه بنویس.
-- پرامپت کامل و آماده استفاده ارائه کن.
-- پرامپت را دقیقاً بین این نشانگرها قرار بده:
-
-[[PROMPT_START]]
-متن کامل پرامپت
-[[PROMPT_END]]
-
-- هیچ متن دیگری داخل نشانگرها نباشد.
-- پرامپت باید کاربردی و قابل کپی باشد.
+قوانین مخصوص این دسته:
+{prompt_instruction}
 
 موضوعات قبلی:
 {json.dumps(history[-40:], ensure_ascii=False)}
@@ -315,6 +318,22 @@ def build_generation_prompt(category, history):
 
 
 def repair_post(post, category, reason):
+    prompt_rule = ""
+
+    if is_prompt_category(category):
+        prompt_rule = """
+این پست پرامپتی است و حتماً باید یک پرامپت کامل داشته باشد.
+نشانگرها را دقیقاً حفظ کن:
+[[PROMPT_START]]
+متن کامل پرامپت
+[[PROMPT_END]]
+"""
+    else:
+        prompt_rule = """
+این پست پرامپتی نیست.
+هیچ بلوک پرامپتی یا نشانگر پرامپت اضافه نکن.
+"""
+
     prompt = f"""
 متن زیر برای انتشار در کانال تلگرام ناقص یا دارای ایراد است.
 
@@ -332,24 +351,19 @@ def repair_post(post, category, reason):
 - جمله‌های ناقص را کامل کن.
 - تمام مراحل ضروری آموزش را بنویس.
 - اطلاعات جدید و تأییدنشده اختراع نکن.
-- اگر پرامپت وجود دارد، نشانگرهای آن را حفظ کن:
-[[PROMPT_START]]
-متن کامل پرامپت
-[[PROMPT_END]]
+- اطلاعات فنی ساختگی را حذف کن.
 - دقیقاً دو هشتگ مرتبط داشته باش.
 - متن روان و قابل انتشار باشد.
 - حداکثر 850 کاراکتر باشد.
 - آیدی کانال را ننویس.
-- فقط نسخه نهایی را برگردان.
+
+{prompt_rule}
+
+فقط نسخه نهایی را برگردان.
 """
 
     return groq_request(
-        [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
+        [{"role": "user", "content": prompt}],
         temperature=0.3,
         max_tokens=3000
     )
@@ -359,15 +373,12 @@ def generate_post():
     history = load_history()
     category = random.choice(CATEGORIES)
 
+    print("Selected category:", category)
+
     prompt = build_generation_prompt(category, history)
 
     post = groq_request(
-        [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
+        [{"role": "user", "content": prompt}],
         temperature=0.6,
         max_tokens=3000
     )
@@ -382,9 +393,8 @@ def generate_post():
 
             validate_post(post, copy_prompt, category)
 
-            print(
-                f"Post passed quality check on attempt {attempt + 1}."
-            )
+            print(f"Post passed quality check on attempt {attempt + 1}.")
+            print("Prompt block:", "YES" if copy_prompt else "NO")
 
             return post, copy_prompt
 
@@ -400,8 +410,7 @@ def generate_post():
                 post = repair_post(post, category, last_error)
 
     raise RuntimeError(
-        "Post rejected after quality checks. "
-        f"Last error: {last_error}"
+        "Post rejected after quality checks. Last error: " + last_error
     )
 
 
@@ -426,12 +435,7 @@ Requirements:
 """
 
     return groq_request(
-        [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
+        [{"role": "user", "content": prompt}],
         temperature=0.6,
         max_tokens=1500
     )
@@ -462,9 +466,7 @@ def generate_image(image_prompt):
 
     content_type = response.headers.get("content-type", "")
 
-    if content_type.startswith("image/") or response.content.startswith(
-        b"\x89PNG"
-    ):
+    if content_type.startswith("image/") or response.content.startswith(b"\x89PNG"):
         image_bytes = response.content
     else:
         result = response.json()
@@ -511,6 +513,7 @@ def publish(post, copy_prompt, image_bytes):
     caption = "\n\n".join(caption_parts)
 
     plain_caption = post.replace(COPY_MARKER, copy_prompt)
+    plain_caption = normalize_hashtags(plain_caption)
     plain_caption += "\n\n" + CHANNEL
 
     if len(plain_caption) > MAX_CAPTION_LENGTH:
@@ -547,17 +550,14 @@ def main():
     post, copy_prompt = generate_post()
 
     print("Post passed quality control.")
-
     print("Creating image prompt...")
 
     image_prompt = generate_image_prompt(post, copy_prompt)
 
     print("Generating image with Cloudflare FLUX...")
-
     image_bytes = generate_image(image_prompt)
 
     print("Publishing photo and formatted caption...")
-
     publish(post, copy_prompt, image_bytes)
 
     history = load_history()
