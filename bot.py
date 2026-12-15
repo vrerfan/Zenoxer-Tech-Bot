@@ -8,6 +8,7 @@ import html
 import requests
 import unicodedata
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GROQ_API_KEY = os.environ["GROQ_API_KEY"]
@@ -19,6 +20,7 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 HISTORY = Path("posted_history.json")
+SCHEDULE_FILE = Path("schedule_state.json")
 MAX_CAPTION_LENGTH = 950
 COPY_MARKER = "{{COPY_BLOCK}}"
 MAX_ATTEMPTS = 3
