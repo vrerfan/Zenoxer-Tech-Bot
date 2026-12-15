@@ -21,6 +21,7 @@ IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 HISTORY = Path("posted_history.json")
 SCHEDULE_FILE = Path("schedule_state.json")
+
 MAX_CAPTION_LENGTH = 950
 COPY_MARKER = "{{COPY_BLOCK}}"
 MAX_ATTEMPTS = 3
@@ -51,6 +52,48 @@ def load_history():
         except (json.JSONDecodeError, OSError):
             return []
     return []
+
+
+def create_random_schedule():
+    now = datetime.now(timezone.utc)
+
+    while True:
+        minutes = sorted(random.sample(range(90, 1351), 7))
+        gaps = [
+            minutes[i + 1] - minutes[i]
+            for i in range(6)
+        ]
+
+        if min(gaps) >= 90:
+            break
+
+    return [
+        (now + timedelta(minutes=m)).isoformat()
+        for m in minutes
+    ]
+
+
+def load_schedule():
+    if SCHEDULE_FILE.exists():
+        try:
+            data = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, list) and data:
+                for item in data:
+                    datetime.fromisoformat(item)
+                return sorted(data)
+        except (json.JSONDecodeError, OSError, TypeError, ValueError):
+            print("Invalid schedule file. Creating a new schedule.")
+
+    schedule = create_random_schedule()
+    save_schedule(schedule)
+    return schedule
+
+
+def save_schedule(schedule):
+    SCHEDULE_FILE.write_text(
+        json.dumps(schedule, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
 
 
 def groq_request(messages, temperature=0.6, max_tokens=3000):
@@ -261,8 +304,6 @@ def validate_post(post, copy_prompt, category):
 
 
 def build_generation_prompt(category, history):
-    prompt_instruction = ""
-
     if is_prompt_category(category):
         prompt_instruction = """
 این موضوع حتماً پرامپتی است.
@@ -320,8 +361,6 @@ def build_generation_prompt(category, history):
 
 
 def repair_post(post, category, reason):
-    prompt_rule = ""
-
     if is_prompt_category(category):
         prompt_rule = """
 این پست پرامپتی است و حتماً باید یک پرامپت کامل داشته باشد.
@@ -547,6 +586,24 @@ def publish(post, copy_prompt, image_bytes):
 
 
 def main():
+    schedule = load_schedule()
+    now = datetime.now(timezone.utc)
+
+    due = sorted(
+        [
+            item for item in schedule
+            if datetime.fromisoformat(item) <= now
+        ],
+        key=lambda item: datetime.fromisoformat(item)
+    )
+
+    if not due:
+        next_time = min(datetime.fromisoformat(item) for item in schedule)
+        print("No post due yet.")
+        print("Next post:", next_time.isoformat())
+        return
+
+    print("Random posting time reached!")
     print("Generating a new post...")
 
     post, copy_prompt = generate_post()
@@ -570,6 +627,13 @@ def main():
         json.dumps(history[-100:], ensure_ascii=False, indent=2),
         encoding="utf-8"
     )
+
+    schedule.remove(due[0])
+
+    if not schedule:
+        schedule = create_random_schedule()
+
+    save_schedule(schedule)
 
     print("Successfully published and saved to history!")
 
