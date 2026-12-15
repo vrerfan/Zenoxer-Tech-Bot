@@ -1,13 +1,17 @@
-name: Zenoxer Tech Auto Publisher
+
+name: Zenoxer Tech Random Publisher
 
 on:
   workflow_dispatch:
-
   schedule:
-    - cron: "30 5,8,11,14,17,20,23 * * *"
+    - cron: "*/15 * * * *"
 
 permissions:
   contents: write
+
+concurrency:
+  group: zenoxer-publisher
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -33,10 +37,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python bot.py
 
-      - name: Save history
+      - name: Save state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add posted_history.json
-          git diff --cached --quiet || git commit -m "Update post history"
+          git add posted_history.json schedule_state.json
+          git diff --cached --quiet || git commit -m "Update posting state"
           git push
